@@ -1,0 +1,267 @@
+
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Dino Pixel Adventure</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #f7f7f7;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            touch-action: none;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            image-rendering: pixelated;
+        }
+
+        .score-ui {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            color: #535353;
+            font-size: 20px;
+            font-weight: bold;
+        }
+
+        #game-over-ui {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            display: none;
+            z-index: 50;
+        }
+
+        .game-over-text {
+            color: #535353;
+            font-size: 24px;
+            letter-spacing: 5px;
+            margin-bottom: 10px;
+        }
+
+        .final-score {
+            color: #777;
+            font-size: 16px;
+            margin-bottom: 20px;
+        }
+
+        .restart-btn {
+            background: none;
+            border: none;
+            cursor: pointer;
+            padding: 0;
+            outline: none;
+        }
+
+        .restart-btn svg {
+            fill: #535353;
+            width: 60px;
+            height: 60px;
+        }
+
+        .restart-btn:active {
+            transform: scale(0.9);
+        }
+
+        /* Bloqueio de Orientação */
+        #orientation-msg {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #f7f7f7;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+
+        @media (orientation: portrait) {
+            #orientation-msg { display: flex; }
+            #game-container { display: none; }
+        }
+    </style>
+</head>
+<body>
+
+<div id="orientation-msg">
+    <svg width="50" height="80" viewBox="0 0 24 24" fill="none" stroke="#535353" stroke-width="2" style="animation: rotate 2s infinite;">
+        <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+        <line x1="12" y1="18" x2="12" y2="18"></line>
+    </svg>
+    <p style="color: #535353; margin-top: 20px;">Vire a tela para jogar</p>
+</div>
+
+<div id="game-container">
+    <div class="score-ui" id="score-display">00000</div>
+
+    <div id="game-over-ui">
+        <div class="game-over-text">G A M E  O V E R</div>
+        <div class="final-score">PONTOS: <span id="final-score-val">0</span></div>
+        <button id="restart-btn" class="restart-btn">
+            <svg viewBox="0 0 24 24">
+                <path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/>
+            </svg>
+        </button>
+        <p style="color: #535353; font-size: 11px; margin-top: 10px;">REINICIAR</p>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreDisplay = document.getElementById('score-display');
+    const finalScoreVal = document.getElementById('final-score-val');
+    const gameOverUI = document.getElementById('game-over-ui');
+    const restartBtn = document.getElementById('restart-btn');
+
+    canvas.width = 600;
+    canvas.height = 150;
+
+    let gameActive = false;
+    let score = 0;
+    let speed = 5;
+    let obstacles = [];
+    let groundDetails = [];
+    let spawnTimeout;
+
+    // Pixel Maps
+    const DINO = ["            oooooo", "            ooooooo", "            o ooooo", "            ooooooo", "            ooooooo", "            ooooo  ", "o           ooooooo", "oo          ooooo  ", "ooo        ooooooo ", " ooo      oooooo   ", "  oooo   ooooooo   ", "   oooooooooooo    ", "    oooooooooo     ", "     oooooooo      ", "      oooooo       ", "       oo oo       ", "       oo oo       ", "       ooo ooo     "];
+    const CACTUS = ["    ooo    ", "    ooo    ", " o  ooo  o ", " o  ooo  o ", " o  ooo  o ", " ooooooo o ", "  ooooooo  ", "    ooo    ", "    ooo    ", "    ooo    "];
+    const BIRD = ["      ooooo  ", "    oooooooo ", "   oooooooooo", "   oo o oooo ", "   oooooooooo", " oooooooooo  ", "  oooooooo   ", "    oooo     "];
+
+    function drawPixel(map, x, y, size, color) {
+        ctx.fillStyle = color;
+        map.forEach((row, r) => {
+            for(let c=0; c<row.length; c++) {
+                if(row[c] === 'o') ctx.fillRect(Math.floor(x+c*size), Math.floor(y+r*size), size, size);
+            }
+        });
+    }
+
+    const player = {
+        x: 50, y: 100, dy: 0, grounded: true,
+        update() {
+            if(!this.grounded) { this.dy += 0.6; this.y += this.dy; }
+            if(this.y > 100) { this.y = 100; this.dy = 0; this.grounded = true; }
+        },
+        draw() { drawPixel(DINO, this.x, this.y, 2, "#535353"); },
+        jump() { if(this.grounded) { this.dy = -11; this.grounded = false; } }
+    };
+
+    function generateGround() {
+        groundDetails = [];
+        for(let i=0; i<35; i++) {
+            groundDetails.push({ x: Math.random()*canvas.width, y: 135+Math.random()*10, w: 1+Math.random()*4 });
+        }
+    }
+
+    function spawn() {
+        if(!gameActive) return;
+        const isBird = score > 600 && Math.random() > 0.8;
+        if(isBird) {
+            const h = Math.random() > 0.5 ? 65 : 95;
+            obstacles.push({ type: 'bird', x: canvas.width, y: h, w: 24, h: 16 });
+        } else {
+            obstacles.push({ type: 'cactus', x: canvas.width, y: 115, w: 20, h: 20 });
+        }
+        const delay = Math.max(750, (1900 + Math.random()*1400) - (speed * 40));
+        spawnTimeout = setTimeout(spawn, delay);
+    }
+
+    function startGame() {
+        clearTimeout(spawnTimeout);
+        score = 0; speed = 5; obstacles = []; gameActive = true;
+        gameOverUI.style.display = 'none';
+        generateGround();
+        spawn();
+        animate();
+    }
+
+    function animate() {
+        if(!gameActive) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Linha do Chão
+        ctx.strokeStyle = "#535353";
+        ctx.beginPath(); ctx.moveTo(0, 130); ctx.lineTo(canvas.width, 130); ctx.stroke();
+        
+        // Detalhes do Chão (Areia)
+        ctx.fillStyle = "#535353";
+        groundDetails.forEach(p => {
+            p.x -= speed; if(p.x < 0) p.x = canvas.width;
+            ctx.fillRect(p.x, p.y, p.w, 1);
+        });
+
+        score += 0.15;
+        scoreDisplay.innerText = Math.floor(score).toString().padStart(5, '0');
+        if(Math.floor(score) % 250 === 0) speed += 0.1;
+
+        player.update();
+        player.draw();
+
+        for(let i = obstacles.length - 1; i >= 0; i--) {
+            let o = obstacles[i];
+            o.x -= speed;
+            if(o.type === 'cactus') drawPixel(CACTUS, o.x, o.y, 2, "#535353");
+            else drawPixel(BIRD, o.x, o.y, 2, "#535353");
+
+            // Colisão
+            if(player.x < o.x + o.w && player.x + 30 > o.x && player.y < o.y + o.h && player.y + 30 > o.y) {
+                gameActive = false;
+                finalScoreVal.innerText = Math.floor(score);
+                gameOverUI.style.display = 'block';
+            }
+            if(o.x < -40) obstacles.splice(i, 1);
+        }
+        requestAnimationFrame(animate);
+    }
+
+    function handleAction(e) {
+        if(e.type === 'keydown' && e.code !== 'Space' && e.code !== 'ArrowUp') return;
+        if(!gameActive && gameOverUI.style.display === 'block') return; // Se morreu, usa o botão
+        
+        if(gameActive) player.jump();
+        if(e.cancelable) e.preventDefault();
+    }
+
+    window.addEventListener('keydown', handleAction);
+    canvas.addEventListener('touchstart', handleAction, {passive: false});
+    canvas.addEventListener('mousedown', handleAction);
+    
+    restartBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startGame();
+    });
+
+    // INÍCIO AUTOMÁTICO
+    window.onload = startGame;
+
+</script>
+</body>
+</html>
+
+```
